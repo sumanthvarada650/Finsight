@@ -1,3 +1,5 @@
+from collections import defaultdict
+from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -11,11 +13,13 @@ from app.api.deps import (
     require_linked_parent,
     require_workspace_role,
 )
-from app.core.money import DEFAULT_APPROVAL_THRESHOLD_MINOR, paise_to_rupees
+from app.core.money import DEFAULT_APPROVAL_THRESHOLD_MINOR, paise_to_rupees, rupees_to_paise
 from app.db.session import get_db
 from app.models.entities import (
     Account,
+    ApprovalRequest,
     AuditLog,
+    Notification,
     ParentMinorLink,
     Transaction,
     User,
@@ -512,3 +516,279 @@ async def get_minor_permissions(
         }
         for l in links
     ]
+
+
+class MinorApprovalBody(BaseModel):
+    payee_merchant: str = Field(..., min_length=1, max_length=255)
+    amount: float = Field(..., gt=0)
+    category_name: str = "Shopping"
+    purpose_note: str = Field(..., min_length=2, max_length=255)
+
+
+class ParentDecisionBody(BaseModel):
+    decision: str = Field(..., pattern="^(approved|rejected)$")
+    parent_note: Optional[str] = None
+
+
+@router.get("/{ws_id}/minor/approvals")
+async def list_minor_approvals(
+    ctx: WorkspaceContext = Depends(require_workspace_role({"owner", "minor_member"}, {"minor"})),
+    db: AsyncSession = Depends(get_db),
+):
+    items = (
+        await db.execute(
+            select(ApprovalRequest)
+            .where(ApprovalRequest.minor_workspace_id == ctx.workspace.id)
+            .order_by(ApprovalRequest.created_at.desc())
+        )
+    ).scalars().all()
+    return [
+        {
+            "id": a.id,
+            "payee_merchant": a.payee_merchant,
+            "amount": paise_to_rupees(int(a.amount_minor)),
+            "amount_minor": int(a.amount_minor),
+            "category_name": a.category_name,
+            "purpose_note": a.purpose_note,
+            "status": a.status,
+            "parent_note": a.parent_note,
+            "created_at": a.created_at.isoformat(),
+        }
+        for a in items
+    ]
+
+
+@router.post("/{ws_id}/minor/approvals", status_code=status.HTTP_201_CREATED)
+async def submit_minor_approval(
+    req: MinorApprovalBody,
+    ctx: WorkspaceContext = Depends(require_workspace_role({"owner", "minor_member"}, {"minor"})),
+    db: AsyncSession = Depends(get_db),
+):
+    link = (
+        await db.execute(
+            select(ParentMinorLink).where(
+                ParentMinorLink.minor_workspace_id == ctx.workspace.id,
+                ParentMinorLink.link_status == "active",
+            )
+        )
+    ).scalars().first()
+    if not link:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Active parent-minor link required to submit approval requests",
+        )
+
+    blocked = [str(b).lower() for b in (link.merchant_blocklist or [])]
+    if any(b and b in req.payee_merchant.lower() for b in blocked):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Merchant '{req.payee_merchant}' is restricted by parent blocklist controls",
+        )
+
+    amount_minor = rupees_to_paise(req.amount)
+    appr = ApprovalRequest(
+        link_id=link.id,
+        parent_workspace_id=link.parent_workspace_id,
+        minor_workspace_id=ctx.workspace.id,
+        requested_by_user_id=ctx.user.id,
+        payee_merchant=req.payee_merchant.strip(),
+        amount_minor=amount_minor,
+        threshold_snapshot_minor=int(link.approval_threshold_minor),
+        category_name=req.category_name,
+        purpose_note=req.purpose_note.strip(),
+        status="pending",
+    )
+    db.add(appr)
+    await db.flush()
+
+    parent_ws = (
+        await db.execute(select(Workspace).where(Workspace.id == link.parent_workspace_id))
+    ).scalars().first()
+    if parent_ws:
+        db.add(
+            Notification(
+                workspace_id=parent_ws.id,
+                recipient_user_id=parent_ws.owner_user_id,
+                type="minor_approval_requested",
+                title=f"Approval Needed: {req.payee_merchant}",
+                message=f"{ctx.user.full_name} requested ₹{paise_to_rupees(amount_minor):,.0f} ({req.purpose_note}).",
+                severity="warning",
+                action_url="/parent/approvals",
+                related_entity_type="approval_request",
+                related_entity_id=appr.id,
+            )
+        )
+    db.add(
+        AuditLog(
+            workspace_id=ctx.workspace.id,
+            user_id=ctx.user.id,
+            action="SUBMIT_APPROVAL_REQUEST",
+            entity_type="approval_request",
+            entity_id=appr.id,
+            new_values={"amount_minor": amount_minor, "payee": req.payee_merchant},
+        )
+    )
+    await db.commit()
+    return {
+        "id": appr.id,
+        "status": appr.status,
+        "amount": paise_to_rupees(amount_minor),
+        "payee_merchant": appr.payee_merchant,
+    }
+
+
+@router.get("/{ws_id}/parent/approvals")
+async def list_parent_approvals(
+    ctx: WorkspaceContext = Depends(require_workspace_role({"owner", "parent_guardian"}, {"parent"})),
+    db: AsyncSession = Depends(get_db),
+):
+    items = (
+        await db.execute(
+            select(ApprovalRequest)
+            .where(ApprovalRequest.parent_workspace_id == ctx.workspace.id)
+            .order_by(ApprovalRequest.created_at.desc())
+        )
+    ).scalars().all()
+    minor_ws_ids = {i.minor_workspace_id for i in items}
+    minor_names = {}
+    if minor_ws_ids:
+        ws_rows = (await db.execute(select(Workspace).where(Workspace.id.in_(minor_ws_ids)))).scalars().all()
+        minor_names = {w.id: w.name for w in ws_rows}
+
+    return [
+        {
+            "id": a.id,
+            "minor_workspace_id": a.minor_workspace_id,
+            "minor_workspace_name": minor_names.get(a.minor_workspace_id, "Minor"),
+            "payee_merchant": a.payee_merchant,
+            "amount": paise_to_rupees(int(a.amount_minor)),
+            "amount_minor": int(a.amount_minor),
+            "category_name": a.category_name,
+            "purpose_note": a.purpose_note,
+            "status": a.status,
+            "parent_note": a.parent_note,
+            "created_at": a.created_at.isoformat(),
+        }
+        for a in items
+    ]
+
+
+@router.post("/{ws_id}/parent/approvals/{approval_id}/decision")
+async def decide_parent_approval(
+    approval_id: str,
+    req: ParentDecisionBody,
+    ctx: WorkspaceContext = Depends(require_workspace_role({"owner", "parent_guardian"}, {"parent"})),
+    db: AsyncSession = Depends(get_db),
+):
+    appr = (
+        await db.execute(
+            select(ApprovalRequest).where(
+                ApprovalRequest.id == approval_id,
+                ApprovalRequest.parent_workspace_id == ctx.workspace.id,
+            )
+        )
+    ).scalars().first()
+    if not appr:
+        raise HTTPException(status_code=404, detail="Approval request not found for this parent workspace")
+    if appr.status != "pending":
+        raise HTTPException(status_code=400, detail=f"Request is already {appr.status}")
+
+    appr.status = req.decision
+    appr.parent_note = req.parent_note
+    appr.decided_by_user_id = ctx.user.id
+    appr.decided_at = datetime.now(timezone.utc)
+
+    if req.decision == "approved":
+        minor_acc = (
+            await db.execute(
+                select(Account).where(Account.workspace_id == appr.minor_workspace_id, Account.is_active == True)
+            )
+        ).scalars().first()
+        if minor_acc:
+            minor_acc.available_balance_minor = max(0, int(minor_acc.available_balance_minor) - int(appr.amount_minor))
+            minor_acc.posted_balance_minor = max(0, int(minor_acc.posted_balance_minor) - int(appr.amount_minor))
+
+    minor_ws = (
+        await db.execute(select(Workspace).where(Workspace.id == appr.minor_workspace_id))
+    ).scalars().first()
+    if minor_ws:
+        db.add(
+            Notification(
+                workspace_id=minor_ws.id,
+                recipient_user_id=minor_ws.owner_user_id,
+                type=f"approval_{req.decision}",
+                title=f"Request {req.decision.title()}: {appr.payee_merchant}",
+                message=f"Parent {ctx.user.full_name} {req.decision} your request for ₹{paise_to_rupees(int(appr.amount_minor)):,.0f}.",
+                severity="info" if req.decision == "approved" else "warning",
+                action_url="/minor/approvals",
+                related_entity_type="approval_request",
+                related_entity_id=appr.id,
+            )
+        )
+
+    db.add(
+        AuditLog(
+            workspace_id=ctx.workspace.id,
+            user_id=ctx.user.id,
+            action="DECIDE_MINOR_APPROVAL",
+            entity_type="approval_request",
+            entity_id=appr.id,
+            new_values={"decision": req.decision, "parent_note": req.parent_note},
+        )
+    )
+    await db.commit()
+    return {"success": True, "id": appr.id, "status": appr.status}
+
+
+@router.get("/{ws_id}/parent/analytics")
+async def get_parent_minor_analytics(
+    ctx: WorkspaceContext = Depends(require_workspace_role({"owner", "parent_guardian"}, {"parent"})),
+    db: AsyncSession = Depends(get_db),
+):
+    links = (
+        await db.execute(
+            select(ParentMinorLink).where(
+                ParentMinorLink.parent_workspace_id == ctx.workspace.id,
+                ParentMinorLink.link_status == "active",
+            )
+        )
+    ).scalars().all()
+
+    total_limit_minor = 0
+    total_spent_minor = 0
+    minor_breakdown = []
+
+    for link in links:
+        minor_ws = (
+            await db.execute(select(Workspace).where(Workspace.id == link.minor_workspace_id))
+        ).scalars().first()
+        txs = (
+            await db.execute(
+                select(Transaction).where(
+                    Transaction.workspace_id == link.minor_workspace_id,
+                    Transaction.direction == "debit",
+                    Transaction.is_deleted == False,
+                )
+            )
+        ).scalars().all()
+        spent_minor = sum(int(t.amount_minor) for t in txs)
+        total_spent_minor += spent_minor
+        total_limit_minor += int(link.monthly_limit_minor)
+        util_pct = round((spent_minor / max(1, int(link.monthly_limit_minor))) * 100.0, 1)
+        minor_breakdown.append(
+            {
+                "minor_workspace_id": link.minor_workspace_id,
+                "minor_name": minor_ws.name if minor_ws else "Minor",
+                "spent": paise_to_rupees(spent_minor),
+                "monthly_limit": paise_to_rupees(int(link.monthly_limit_minor)),
+                "utilization_pct": util_pct,
+                "tx_count": len(txs),
+            }
+        )
+
+    return {
+        "linked_minors_count": len(links),
+        "total_spent": paise_to_rupees(total_spent_minor),
+        "total_monthly_limit": paise_to_rupees(total_limit_minor),
+        "items": minor_breakdown,
+    }

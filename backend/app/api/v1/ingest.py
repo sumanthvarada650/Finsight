@@ -492,7 +492,11 @@ async def manual_transaction_entry(
         target_account_id = acc.id
 
     try:
-        tx_date = datetime.strptime(req.date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        if "T" in req.date:
+            parsed_dt = datetime.fromisoformat(req.date.replace("Z", "+00:00"))
+            tx_date = parsed_dt if parsed_dt.tzinfo else parsed_dt.replace(tzinfo=timezone.utc)
+        else:
+            tx_date = datetime.strptime(req.date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     except ValueError:
         tx_date = datetime.now(timezone.utc)
 

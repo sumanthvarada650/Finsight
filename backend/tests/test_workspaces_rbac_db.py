@@ -3,7 +3,7 @@ import sqlite3
 import subprocess
 import sys
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -666,4 +666,242 @@ async def test_budgets_goals_categories_and_forecast_api(db_client):
         headers=_auth_header(owner_token, other_ws_id),
     )
     assert forbidden_budgets.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_insights_anomalies_recommendations_assistant_and_2fa(db_client):
+    import pyotp
+
+    client, _ = db_client
+    user_reg = await _register_user(client, "ai.slice1@example.com", "Slice One User")
+    token = user_reg["access_token"]
+    ws_id = (await client.get("/api/v1/workspaces", headers=_auth_header(token))).json()[0]["id"]
+    ws_headers = _auth_header(token, ws_id)
+
+    # Seed recent transactions + one odd-hour debit
+    now_iso = datetime.now(timezone.utc)
+    for delta_days, merchant, amt in [
+        (3, "Metro Groceries", 1200.0),
+        (2, "City Pharmacy", 650.0),
+    ]:
+        d_str = (now_iso - timedelta(days=delta_days)).strftime("%Y-%m-%d")
+        tx_res = await client.post(
+            "/api/v1/ingest/manual",
+            json={"date": d_str, "payee_merchant": merchant, "amount": amt, "txn_type": "debit"},
+            headers=ws_headers,
+        )
+        assert tx_res.status_code == 200
+
+    odd_dt = (now_iso - timedelta(days=1)).replace(hour=2, minute=15, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+    odd_res = await client.post(
+        "/api/v1/ingest/manual",
+        json={"date": odd_dt, "payee_merchant": "Late Night Order", "amount": 2400.0, "txn_type": "debit"},
+        headers=ws_headers,
+    )
+    assert odd_res.status_code == 200
+
+    anom_res = await client.get("/api/v1/insights/anomalies", headers=ws_headers)
+    assert anom_res.status_code == 200
+    anom_data = anom_res.json()
+    assert anom_data["anomaly_count"] >= 1
+    target_tx_id = anom_data["items"][0]["transaction_id"]
+
+    dismiss_res = await client.post(f"/api/v1/insights/anomalies/{target_tx_id}/dismiss", headers=ws_headers)
+    assert dismiss_res.status_code == 200
+
+    rec_res = await client.get("/api/v1/insights/recommendations", headers=ws_headers)
+    assert rec_res.status_code == 200
+    rec_data = rec_res.json()
+    assert 10 <= rec_data["health_score"] <= 100
+    assert rec_data["metrics"]["outflow_30d"] >= 4250.0
+    assert len(rec_data["items"]) >= 1
+
+    feed_res = await client.get("/api/v1/insights/feed", headers=ws_headers)
+    assert feed_res.status_code == 200
+    assert len(feed_res.json()) >= 1
+
+    assist_res = await client.post(
+        "/api/v1/insights/assistant",
+        json={"question": "Summarize my spending and forecast"},
+        headers=ws_headers,
+    )
+    assert assist_res.status_code == 200
+    assert assist_res.json()["cited_metrics"]["outflow_30d_inr"] >= 4250.0
+
+    # Real TOTP setup, verification, and disable cycle
+    setup_2fa = await client.post("/api/v1/security/2fa/setup", headers=ws_headers)
+    assert setup_2fa.status_code == 200
+    secret = setup_2fa.json()["secret"]
+    code = pyotp.TOTP(secret).now()
+    verify_2fa = await client.post("/api/v1/security/2fa/verify", json={"code": code}, headers=ws_headers)
+    assert verify_2fa.status_code == 200
+    assert verify_2fa.json()["success"] is True
+    disable_2fa = await client.post("/api/v1/security/2fa/disable", headers=ws_headers)
+    assert disable_2fa.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_business_erp_persistence_and_isolation(db_client):
+    client, _ = db_client
+    owner = await _register_user(client, "biz.owner@example.com", "Kirana Owner")
+    token = owner["access_token"]
+    personal_ws_id = (await client.get("/api/v1/workspaces", headers=_auth_header(token))).json()[0]["id"]
+
+    # Personal workspace blocked from Business endpoints
+    forbidden = await client.get("/api/v1/business/overview", headers=_auth_header(token, personal_ws_id))
+    assert forbidden.status_code == 403
+
+    biz_res = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Sri Lakshmi Traders", "workspace_type": "business"},
+        headers=_auth_header(token),
+    )
+    assert biz_res.status_code == 201
+    biz_headers = _auth_header(token, biz_res.json()["id"])
+
+    party = await client.post(
+        "/api/v1/business/parties",
+        json={"name": "Apex Retail", "party_type": "customer", "gstin": "29ABCDE1234F1Z5"},
+        headers=biz_headers,
+    )
+    assert party.status_code == 201
+    assert len((await client.get("/api/v1/business/parties", headers=biz_headers)).json()) == 1
+
+    sku = await client.post(
+        "/api/v1/business/inventory",
+        json={"sku": "RICE-25KG", "name": "Sona Masoori 25kg", "unit_cost": 1100.0, "selling_price": 1400.0, "quantity_on_hand": 10},
+        headers=biz_headers,
+    )
+    assert sku.status_code == 201
+    item_id = sku.json()["id"]
+
+    adj = await client.post(
+        f"/api/v1/business/inventory/{item_id}/adjust",
+        json={"movement_type": "stock_in", "quantity_delta": 5},
+        headers=biz_headers,
+    )
+    assert adj.status_code == 200
+    assert adj.json()["quantity_on_hand"] == 15
+
+    sale = await client.post(
+        "/api/v1/business/sales",
+        json={"inventory_item_id": item_id, "quantity": 2, "tax_rate_pct": 18.0, "payment_mode": "upi"},
+        headers=biz_headers,
+    )
+    assert sale.status_code == 201
+    assert sale.json()["cogs"] == 2200.0
+
+    inv = await client.post(
+        "/api/v1/business/invoices",
+        json={
+            "party_name": "Apex Retail",
+            "party_type": "customer",
+            "gstin": "29ABCDE1234F1Z5",
+            "invoice_number": "INV-2026-01",
+            "invoice_type": "receivable",
+            "amount": 10000.0,
+            "tax_rate_pct": 18.0,
+            "due_date": "2026-12-20",
+        },
+        headers=biz_headers,
+    )
+    assert inv.status_code == 201
+    inv_id = inv.json()["invoice_id"]
+    assert inv.json()["total_amount"] == 11800.0
+
+    assert (await client.get("/api/v1/business/aging-report", headers=biz_headers)).status_code == 200
+    pl = await client.get("/api/v1/business/profit-loss", headers=biz_headers)
+    assert pl.status_code == 200
+    assert pl.json()["gross_sales"] == 2800.0
+
+    cf = await client.get("/api/v1/business/cashflow-projection", headers=biz_headers)
+    assert cf.status_code == 200
+    assert len(cf.json()) == 3
+
+    csv_resp = await client.get("/api/v1/business/export-gst-csv", headers=biz_headers)
+    assert csv_resp.status_code == 200
+    assert "INV-2026-01" in csv_resp.text
+
+    paid = await client.post(f"/api/v1/business/invoices/{inv_id}/mark-paid", headers=biz_headers)
+    assert paid.status_code == 200
+    assert paid.json()["status"] == "paid"
+
+
+@pytest.mark.asyncio
+async def test_parent_minor_approvals_and_analytics_flow(db_client):
+    client, _ = db_client
+    parent_reg = await _register_user(client, "p.appr@example.com", "Parent Appr")
+    minor_reg = await _register_user(client, "m.appr@example.com", "Minor Appr")
+    p_tok = parent_reg["access_token"]
+    m_tok = minor_reg["access_token"]
+
+    p_ws_id = (
+        await client.post(
+            "/api/v1/workspaces",
+            json={"name": "Parent Guard", "workspace_type": "parent"},
+            headers=_auth_header(p_tok),
+        )
+    ).json()["id"]
+    m_ws_id = (
+        await client.post(
+            "/api/v1/workspaces",
+            json={"name": "Minor Wallet", "workspace_type": "minor"},
+            headers=_auth_header(m_tok),
+        )
+    ).json()["id"]
+
+    link_res = await client.post(
+        f"/api/v1/workspaces/{p_ws_id}/parent/links",
+        json={
+            "minor_workspace_id": m_ws_id,
+            "allowance_amount_minor": 400000,
+            "approval_threshold_minor": 300000,
+            "merchant_blocklist": ["dream11", "poker"],
+        },
+        headers=_auth_header(p_tok, p_ws_id),
+    )
+    assert link_res.status_code == 201
+    link_id = link_res.json()["id"]
+
+    acc_res = await client.post(
+        f"/api/v1/workspaces/{m_ws_id}/minor/links/{link_id}/accept",
+        headers=_auth_header(m_tok, m_ws_id),
+    )
+    assert acc_res.status_code == 200
+
+    # Blocklisted merchant rejected
+    blocked_req = await client.post(
+        f"/api/v1/workspaces/{m_ws_id}/minor/approvals",
+        json={"payee_merchant": "Dream11 Fantasy", "amount": 500.0, "purpose_note": "Test"},
+        headers=_auth_header(m_tok, m_ws_id),
+    )
+    assert blocked_req.status_code == 400
+
+    # Valid approval request persisted and visible to linked parent
+    appr_req = await client.post(
+        f"/api/v1/workspaces/{m_ws_id}/minor/approvals",
+        json={"payee_merchant": "School Book Store", "amount": 3500.0, "purpose_note": "Exam Prep"},
+        headers=_auth_header(m_tok, m_ws_id),
+    )
+    assert appr_req.status_code == 201
+    appr_id = appr_req.json()["id"]
+
+    p_queue = await client.get(f"/api/v1/workspaces/{p_ws_id}/parent/approvals", headers=_auth_header(p_tok, p_ws_id))
+    assert p_queue.status_code == 200
+    assert len(p_queue.json()) == 1
+
+    decision = await client.post(
+        f"/api/v1/workspaces/{p_ws_id}/parent/approvals/{appr_id}/decision",
+        json={"decision": "approved", "parent_note": "Approved for books"},
+        headers=_auth_header(p_tok, p_ws_id),
+    )
+    assert decision.status_code == 200
+    assert decision.json()["status"] == "approved"
+
+    analytics = await client.get(f"/api/v1/workspaces/{p_ws_id}/parent/analytics", headers=_auth_header(p_tok, p_ws_id))
+    assert analytics.status_code == 200
+    assert analytics.json()["linked_minors_count"] == 1
+
+
+
 

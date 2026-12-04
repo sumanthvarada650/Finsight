@@ -10,7 +10,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { useAuth } from "@/components/providers/auth-provider";
 import { ApiError, workspaceApi } from "@/lib/api";
 import { formatINR } from "@/lib/utils";
-import { WorkspaceModulePage } from "@/components/workspace/module-status-card";
+import { WorkspaceRestrictedCard } from "@/components/workspace/workspace-access-guard";
 
 export default function ParentMinorsPage() {
   const { activeWorkspace } = useAuth();
@@ -35,12 +35,10 @@ export default function ParentMinorsPage() {
 
   if (activeWorkspace && activeWorkspace.workspace_type !== "parent") {
     return (
-      <WorkspaceModulePage
-        title="Linked Minors"
-        description="Parent minor management."
-        allowedWorkspaces={["parent"]}
-        scheduledTask="T1.3"
-        plannedCapabilities={[]}
+      <WorkspaceRestrictedCard
+        activeWorkspace={activeWorkspace}
+        requiredType="parent"
+        moduleName="Linked Minors"
       />
     );
   }

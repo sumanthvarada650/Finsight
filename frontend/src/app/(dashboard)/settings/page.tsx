@@ -426,16 +426,16 @@ export default function SettingsPage() {
             <CheckCircle2 className="h-4 w-4 text-primary shrink-0" aria-label="Active" />
           </div>
           <div className="p-3 rounded-lg border flex items-center justify-between">
-            <span>Password Recovery & Email Verification</span>
-            <Badge variant="warning">Coming Soon</Badge>
+            <span>Mobile OTP Authentication</span>
+            <CheckCircle2 className="h-4 w-4 text-primary shrink-0" aria-label="Active" />
           </div>
           <div className="p-3 rounded-lg border flex items-center justify-between">
-            <span>Google OAuth Sign-In</span>
-            <Badge variant="warning">Coming Soon</Badge>
+            <span>TOTP Two-Factor Setup</span>
+            <CheckCircle2 className="h-4 w-4 text-primary shrink-0" aria-label="Active" />
           </div>
           <div className="p-3 rounded-lg border flex items-center justify-between">
-            <span>2FA Login Challenge Flow</span>
-            <Badge variant="warning">Coming Soon</Badge>
+            <span>DPDP Archive Export</span>
+            <CheckCircle2 className="h-4 w-4 text-primary shrink-0" aria-label="Active" />
           </div>
         </div>
 

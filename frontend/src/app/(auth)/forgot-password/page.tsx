@@ -9,13 +9,13 @@ export default function ForgotPasswordPage() {
     <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-6">
       <Card className="max-w-md w-full p-7 space-y-5">
         <div className="flex items-center justify-between">
-          <Badge variant="warning">Coming Soon</Badge>
+          <Badge variant="outline">Mobile OTP Enabled</Badge>
           <MailQuestion className="h-5 w-5 text-muted-foreground" />
         </div>
         <div className="space-y-2">
-          <h1 className="text-xl font-bold">Password Recovery Not Yet Active</h1>
+          <h1 className="text-xl font-bold">Sign In with Mobile OTP</h1>
           <p className="text-xs text-muted-foreground leading-relaxed">
-            Self-service email password reset is coming in an upcoming update. Use mobile OTP login to sign in immediately.
+            FinSight uses passwordless 6-digit Mobile OTP verification on login—no forgotten email reset required.
           </p>
         </div>
         <div className="rounded-lg border border-border bg-secondary/40 p-3 text-xs text-muted-foreground flex gap-2">

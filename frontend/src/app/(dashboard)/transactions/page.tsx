@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { Receipt, Search, RefreshCw, Clock } from "lucide-react";
+import Link from "next/link";
+import { Receipt, Search, RefreshCw, Upload } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -61,9 +62,11 @@ export default function TransactionsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Badge variant="outline" className="gap-1 text-[11px]">
-            <Clock className="h-3 w-3" /> Statement Import Coming Soon
-          </Badge>
+          <Link href="/import">
+            <Button variant="outline" size="sm" className="gap-1.5">
+              <Upload className="h-3.5 w-3.5" /> Import Statement
+            </Button>
+          </Link>
           <Button variant="outline" size="sm" onClick={load} disabled={loading} className="gap-1.5">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
           </Button>

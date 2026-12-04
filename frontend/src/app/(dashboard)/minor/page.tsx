@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/components/providers/auth-provider";
 import { workspaceApi, type WorkspaceAccount } from "@/lib/api";
 import { formatINR } from "@/lib/utils";
-import { WorkspaceModulePage } from "@/components/workspace/module-status-card";
+import { WorkspaceRestrictedCard } from "@/components/workspace/workspace-access-guard";
 
 export default function MinorDashboardPage() {
   const { activeWorkspace } = useAuth();
@@ -46,12 +46,10 @@ export default function MinorDashboardPage() {
 
   if (activeWorkspace && activeWorkspace.workspace_type !== "minor") {
     return (
-      <WorkspaceModulePage
-        title="Minor Finance Dashboard"
-        description="Dedicated Minor overview."
-        allowedWorkspaces={["minor"]}
-        scheduledTask="T1.3"
-        plannedCapabilities={[]}
+      <WorkspaceRestrictedCard
+        activeWorkspace={activeWorkspace}
+        requiredType="minor"
+        moduleName="Minor Finance Dashboard"
       />
     );
   }

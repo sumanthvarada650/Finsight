@@ -1,20 +1,112 @@
 "use client";
 
-import { WorkspaceModulePage } from "@/components/workspace/module-status-card";
+import * as React from "react";
+import { Activity, RefreshCw } from "lucide-react";
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/components/providers/auth-provider";
+import { apiRequest } from "@/lib/api";
+import { WorkspaceRestrictedCard } from "@/components/workspace/workspace-access-guard";
+
+interface CashflowHorizon {
+  horizon_days: number;
+  opening_balance: number;
+  expected_inflows: number;
+  expected_outflows: number;
+  projected_balance: number;
+}
+
+function formatInr(val: number) {
+  return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(val);
+}
 
 export default function BusinessCashFlowPage() {
+  const { activeWorkspace } = useAuth();
+  const [horizons, setHorizons] = React.useState<CashflowHorizon[]>([]);
+  const [loading, setLoading] = React.useState(true);
+
+  const loadProjection = React.useCallback(async () => {
+    if (!activeWorkspace || activeWorkspace.workspace_type !== "business") {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const list = await apiRequest<CashflowHorizon[]>("/api/proxy/business/cashflow-projection", {
+        workspaceId: activeWorkspace.id,
+      });
+      setHorizons(Array.isArray(list) ? list : []);
+    } catch {
+      setHorizons([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [activeWorkspace]);
+
+  React.useEffect(() => {
+    loadProjection();
+  }, [loadProjection]);
+
+  if (activeWorkspace && activeWorkspace.workspace_type !== "business") {
+    return (
+      <WorkspaceRestrictedCard
+        activeWorkspace={activeWorkspace}
+        requiredType="business"
+        moduleName="Business Cash-Flow Forecast"
+      />
+    );
+  }
+
   return (
-    <WorkspaceModulePage
-      title="Business Cash Flow Forecasting"
-      description="30/60/90-day operating liquidity outlook incorporating receivables and payables."
-      allowedWorkspaces={["business"]}
-      scheduledTask="T5.2"
-      plannedCapabilities={[
-        "Deterministic cash inflow/outflow projections in integer paise",
-        "Expected collections from open invoices and recurring supplier payouts",
-        "Low-cash runway alert thresholds",
-        "Scenario testing for inventory restock timing",
-      ]}
-    />
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+            <Activity className="h-6 w-6 text-amber-500" />
+            30 / 60 / 90-Day Cash Flow
+          </h1>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Projected working capital from settled cash balances plus open receivable and payable due dates.
+          </p>
+        </div>
+        <Button variant="outline" size="sm" onClick={loadProjection} disabled={loading} className="gap-1.5">
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
+        </Button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {horizons.map((h) => (
+          <Card key={h.horizon_days} className="p-5 space-y-2">
+            <p className="text-xs text-muted-foreground">{h.horizon_days}-Day Projected Cash</p>
+            <p className="text-2xl font-bold font-mono">{formatInr(h.projected_balance)}</p>
+            <p className="text-[11px] text-muted-foreground">
+              Inflows: +{formatInr(h.expected_inflows)} • Outflows: -{formatInr(h.expected_outflows)}
+            </p>
+          </Card>
+        ))}
+      </div>
+
+      <Card className="p-5 space-y-3">
+        <h2 className="text-sm font-semibold">Horizon Comparison</h2>
+        {loading ? (
+          <div className="h-64 rounded-lg bg-secondary animate-pulse" />
+        ) : (
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={horizons.map((h) => ({ ...h, label: `${h.horizon_days} Days` }))}>
+                <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
+                <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                <YAxis tick={{ fontSize: 11 }} />
+                <Tooltip />
+                <Bar dataKey="expected_inflows" name="Receivable Inflows" fill="#10b981" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="expected_outflows" name="Payable Outflows" fill="#f43f5e" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="projected_balance" name="Projected Cash" fill="#14b8a6" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </Card>
+    </div>
   );
 }

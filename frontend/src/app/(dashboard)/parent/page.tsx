@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/components/providers/auth-provider";
 import { workspaceApi, type WorkspaceAccount } from "@/lib/api";
 import { formatINR } from "@/lib/utils";
-import { WorkspaceModulePage } from "@/components/workspace/module-status-card";
+import { WorkspaceRestrictedCard } from "@/components/workspace/workspace-access-guard";
 
 export default function ParentDashboardPage() {
   const { activeWorkspace } = useAuth();
@@ -46,12 +46,10 @@ export default function ParentDashboardPage() {
 
   if (activeWorkspace && activeWorkspace.workspace_type !== "parent") {
     return (
-      <WorkspaceModulePage
-        title="Parent Finance Dashboard"
-        description="Dedicated Parent oversight dashboard."
-        allowedWorkspaces={["parent"]}
-        scheduledTask="T1.3"
-        plannedCapabilities={[]}
+      <WorkspaceRestrictedCard
+        activeWorkspace={activeWorkspace}
+        requiredType="parent"
+        moduleName="Parent Finance Dashboard"
       />
     );
   }

@@ -1,8 +1,27 @@
 # FinSight — Intelligent Financial Management Ecosystem
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-teal.svg)](LICENSE)
+[![Backend Tests](https://img.shields.io/badge/pytest-35%20passed-emerald.svg)](backend/tests)
+[![Next.js 14](https://img.shields.io/badge/Frontend-Next.js%2014%20%2B%20TypeScript-0f172a.svg)](frontend)
+[![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20Async-009688.svg)](backend)
+
 **FinSight** is an AI-powered financial management platform built across **four isolated workspaces**—**Personal Finance**, **Minor Finance**, **Parent Finance**, and **Business Finance**—using a Next.js 14 App Router frontend, same-origin `HttpOnly` cookie BFF auth layer, FastAPI async backend, Alembic-managed integer minor-unit (`BigInteger` paise) ledgers, and deterministic ML financial intelligence.
 
 > **Simulation Notice:** All banking feeds, UPI references, and Minor payment approvals operate on **synthetic INR demo data** and **simulated payment workflows**. No live banking rails or real money transfers are connected.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+  UI["Next.js 14 App Router (4 Workspaces)"] -->|"Same-Origin + HttpOnly Cookie + CSRF"| BFF["Next.js BFF Proxy (/api/auth, /api/proxy)"]
+  BFF -->|"JWT Bearer + X-Workspace-Id"| API["FastAPI Async REST API (/api/v1)"]
+  API --> RBAC["Server-Side Workspace & Link RBAC"]
+  RBAC --> DB["SQLite / PostgreSQL (BigInteger Paise Ledger)"]
+  RBAC --> AI["Deterministic Python/Scikit-learn Engine"]
+  AI -.->|"Optional Narrative Only (No Math)"| Gemini["Gemini Grounded Explainer"]
+```
 
 ---
 
@@ -10,10 +29,10 @@
 
 | Workspace | Target Persona | Key Capabilities |
 |---|---|---|
-| **Personal Finance** | Individual earner | Bento overview (Recurring Payments calendar, toggleable Banks balance & smooth area chart, Account cards with CSV export, Recent Transactions with inline tagging), multi-account tracking, budgets & goals |
-| **Minor Finance** | Teen / Dependent | Explicit parent workspace linking (`parent_minor_links`), digital allowance tracking, spending caps, savings goals, and restricted approval requests |
-| **Parent Finance** | Parent / Guardian | Manage multiple linked minor accounts, configure allowances/limits/blocklists, and enforce configurable approval thresholds (default **₹3,000** / `300000` paise) |
-| **Business Finance** | MSME / Kirana owner | Strictly isolated business accounts, transactions, sales, inventory, GST invoicing, P&L analysis, and 30/60/90-day cash-flow forecasting |
+| **Personal Finance** | Individual earner | Bento overview (Recurring Payments calendar, toggleable Banks balance & smooth area chart), multi-account tracking, CSV/XLSX statement import & rollback (`/import`), categorization rules, expense analytics, budgets, savings goals, anomaly alerts, empirical 30-day cash-flow forecast, health score & grounded assistant |
+| **Minor Finance** | Teen / Dependent | Explicit parent workspace linking (`parent_minor_links`), digital allowance tracking, spending caps, 50/30/20 interactive learning studio, savings goals, and blocklist-enforced approval requests (`/minor/approvals`) |
+| **Parent Finance** | Parent / Guardian | Manage multiple linked minor workspaces, configure allowances/limits/blocklists, inspect consolidated minor spending analytics, and approve/reject pending requests above threshold (default **₹3,000** / `300000` paise) |
+| **Business Finance** | MSME / Kirana owner | Strictly isolated business accounts, POS/UPI sales ledger, SKU inventory & reorder tracking, GST-compliant receivable/payable invoicing, aging buckets, P&L statement, 30/60/90-day cash-flow forecast, and GSTR CSV export |
 
 ### Authentication & Security
 - **Mobile Number + 6-Digit OTP Flow:** UPI-style `/login` and `/register` authentication using Indian 10-digit mobile numbers (`+91`), HMAC-SHA256 signed OTP challenges (`/api/v1/auth/otp/{request,verify-login,verify-register}`), single-use replay prevention (`revoked_tokens`), and `HttpOnly` cookie + CSRF BFF session handling (zero JWTs in `localStorage`).
