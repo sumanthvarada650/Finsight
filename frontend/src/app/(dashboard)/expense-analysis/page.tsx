@@ -15,6 +15,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
+import { FinSightChartTooltip, formatCompactInrAxis } from "@/components/ui/chart-tooltip";
 import { useAuth } from "@/components/providers/auth-provider";
 import { apiRequest } from "@/lib/api";
 import { formatINR } from "@/lib/utils";
@@ -120,8 +121,18 @@ export default function ExpenseAnalysisPage() {
 
       {/* 6-Month Income vs Expense Chart */}
       <Card className="p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold">6-Month Income vs Expense</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-4">
+            <h2 className="text-sm font-semibold">6-Month Income vs Expense</h2>
+            <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-sm bg-[#0d9488]" /> Income
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-sm bg-[#e11d48]" /> Expense
+              </span>
+            </div>
+          </div>
           <span className="text-xs font-mono text-muted-foreground">
             {days}-day total spent: <strong className="text-foreground">{formatINR(totalSpent)}</strong>
           </span>
@@ -129,23 +140,30 @@ export default function ExpenseAnalysisPage() {
         {loading ? (
           <Skeleton className="h-64 w-full rounded-xl" />
         ) : (
-          <div className="h-64 w-full">
+          <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={monthly}>
-                <CartesianGrid strokeDasharray="3 3" stroke="currentColor" opacity={0.1} />
-                <XAxis dataKey="label" tick={{ fill: "currentColor", fontSize: 11, opacity: 0.7 }} />
-                <YAxis tick={{ fill: "currentColor", fontSize: 11, opacity: 0.7 }} />
-                <Tooltip
-                  formatter={(value) => formatINR(Number(value || 0))}
-                  contentStyle={{
-                    backgroundColor: "hsl(var(--popover))",
-                    borderColor: "hsl(var(--border))",
-                    borderRadius: "0.75rem",
-                    fontSize: "12px",
-                  }}
+              <BarChart data={monthly} margin={{ top: 14, right: 12, left: 4, bottom: 0 }} barGap={6}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" opacity={0.1} />
+                <XAxis
+                  dataKey="label"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: "currentColor", fontSize: 11, opacity: 0.7 }}
                 />
-                <Bar dataKey="income" name="Income" fill="#14B8A6" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="expense" name="Expense" fill="#F43F5E" radius={[6, 6, 0, 0]} />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  width={56}
+                  domain={[0, (dataMax: number) => Math.max(1000, Math.ceil(dataMax * 1.15))]}
+                  tickFormatter={formatCompactInrAxis}
+                  tick={{ fill: "currentColor", fontSize: 11, opacity: 0.7 }}
+                />
+                <Tooltip
+                  cursor={{ fill: "rgba(148, 163, 184, 0.08)" }}
+                  content={<FinSightChartTooltip />}
+                />
+                <Bar dataKey="income" name="Income" fill="#0d9488" maxBarSize={44} radius={[6, 6, 0, 0]} />
+                <Bar dataKey="expense" name="Expense" fill="#e11d48" maxBarSize={44} radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

@@ -14,6 +14,7 @@ import {
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { FinSightChartTooltip, formatCompactInrAxis } from "@/components/ui/chart-tooltip";
 import { useAuth } from "@/components/providers/auth-provider";
 import { apiRequest } from "@/lib/api";
 import { formatINR } from "@/lib/utils";
@@ -150,17 +151,23 @@ export default function ForecastsPage() {
                     <stop offset="100%" stopColor="var(--bento-chart)" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="currentColor" opacity={0.1} />
-                <XAxis dataKey="date" tick={{ fill: "currentColor", fontSize: 10, opacity: 0.7 }} />
-                <YAxis tick={{ fill: "currentColor", fontSize: 10, opacity: 0.7 }} />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" opacity={0.1} />
+                <XAxis
+                  dataKey="date"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: "currentColor", fontSize: 10, opacity: 0.7 }}
+                />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  width={56}
+                  tickFormatter={formatCompactInrAxis}
+                  tick={{ fill: "currentColor", fontSize: 10, opacity: 0.7 }}
+                />
                 <Tooltip
-                  formatter={(value) => formatINR(Number(value || 0))}
-                  contentStyle={{
-                    backgroundColor: "hsl(var(--popover))",
-                    borderColor: "hsl(var(--border))",
-                    borderRadius: "0.75rem",
-                    fontSize: "12px",
-                  }}
+                  cursor={{ stroke: "var(--bento-chart)", strokeWidth: 1, strokeDasharray: "3 3" }}
+                  content={<FinSightChartTooltip />}
                 />
                 <Area
                   type="monotone"

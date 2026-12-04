@@ -5,6 +5,7 @@ import { Activity, RefreshCw } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { FinSightChartTooltip, formatCompactInrAxis } from "@/components/ui/chart-tooltip";
 import { useAuth } from "@/components/providers/auth-provider";
 import { apiRequest } from "@/lib/api";
 import { WorkspaceRestrictedCard } from "@/components/workspace/workspace-access-guard";
@@ -94,14 +95,14 @@ export default function BusinessCashFlowPage() {
         ) : (
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={horizons.map((h) => ({ ...h, label: `${h.horizon_days} Days` }))}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
-                <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Bar dataKey="expected_inflows" name="Receivable Inflows" fill="#10b981" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="expected_outflows" name="Payable Outflows" fill="#f43f5e" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="projected_balance" name="Projected Cash" fill="#14b8a6" radius={[6, 6, 0, 0]} />
+              <BarChart data={horizons.map((h) => ({ ...h, label: `${h.horizon_days} Days` }))} margin={{ top: 12, right: 12, left: 4, bottom: 0 }} barGap={6}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" opacity={0.12} />
+                <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "currentColor", fontSize: 11, opacity: 0.7 }} />
+                <YAxis axisLine={false} tickLine={false} width={56} tickFormatter={formatCompactInrAxis} tick={{ fill: "currentColor", fontSize: 11, opacity: 0.7 }} />
+                <Tooltip cursor={{ fill: "rgba(148, 163, 184, 0.08)" }} content={<FinSightChartTooltip />} />
+                <Bar dataKey="expected_inflows" name="Receivable Inflows" fill="#0d9488" maxBarSize={40} radius={[6, 6, 0, 0]} />
+                <Bar dataKey="expected_outflows" name="Payable Outflows" fill="#e11d48" maxBarSize={40} radius={[6, 6, 0, 0]} />
+                <Bar dataKey="projected_balance" name="Projected Cash" fill="#14b8a6" maxBarSize={40} radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
