@@ -1,7 +1,7 @@
 import os
 from typing import List
 from pydantic import model_validator
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 INSECURE_DEFAULT_SECRET = "super-secret-jwt-encryption-key-for-upi-smart-production-minimum-32-chars"
 
@@ -49,9 +49,7 @@ class Settings(BaseSettings):
                 )
         return self
 
-    class Config:
-        env_file = ".env"
-        extra = "allow"
+    model_config = SettingsConfigDict(env_file=".env", extra="allow")
 
 
 settings = Settings()

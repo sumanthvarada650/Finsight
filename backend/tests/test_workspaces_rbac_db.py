@@ -560,3 +560,110 @@ async def test_mobile_otp_register_and_login_flow(db_client):
     )
     assert login_ok.status_code == 200
     assert login_ok.json()["access_token"]
+
+
+@pytest.mark.asyncio
+async def test_budgets_goals_categories_and_forecast_api(db_client):
+    client, _ = db_client
+    owner = await _register_user(client, "budget.owner@example.com", "Budget Owner")
+    other = await _register_user(client, "budget.other@example.com", "Other User")
+    owner_token = owner["access_token"]
+    other_token = other["access_token"]
+
+    ws_resp = await client.get("/api/v1/workspaces", headers=_auth_header(owner_token))
+    assert ws_resp.status_code == 200
+    owner_ws_id = ws_resp.json()[0]["id"]
+    ws_headers = _auth_header(owner_token, owner_ws_id)
+
+    other_ws_resp = await client.get("/api/v1/workspaces", headers=_auth_header(other_token))
+    assert other_ws_resp.status_code == 200
+    other_ws_id = other_ws_resp.json()[0]["id"]
+
+    # List categories in the workspace
+    cats_resp = await client.get("/api/v1/categories/", headers=ws_headers)
+    assert cats_resp.status_code == 200
+    categories = cats_resp.json()
+    assert len(categories) > 0
+    cat_id = categories[0]["id"]
+
+    # Budgets create & read
+    set_budget = await client.post(
+        "/api/v1/budgets/",
+        headers=ws_headers,
+        json={"category_id": cat_id, "monthly_limit": 12000.0},
+    )
+    assert set_budget.status_code in (200, 201)
+    assert set_budget.json()["success"] is True
+
+    budgets_list = await client.get("/api/v1/budgets/", headers=ws_headers)
+    assert budgets_list.status_code == 200
+    assert budgets_list.json()["summary"]["total_budgeted"] >= 12000.0
+
+    # Goals create & contribute
+    create_goal = await client.post(
+        "/api/v1/budgets/goals",
+        headers=ws_headers,
+        json={
+            "name": "Emergency Reserve",
+            "target_amount": 50000.0,
+            "current_amount": 0.0,
+            "target_date": "2027-06-01",
+        },
+    )
+    assert create_goal.status_code in (200, 201)
+    goal_id = create_goal.json()["goal_id"]
+
+    contribute = await client.post(
+        f"/api/v1/budgets/goals/{goal_id}/contribute",
+        headers=ws_headers,
+        json={"amount": 5000.0},
+    )
+    assert contribute.status_code == 200
+    assert contribute.json()["new_balance"] == 5000.0
+
+    # Category rules create, test, and delete
+    create_rule = await client.post(
+        "/api/v1/categories/rules",
+        headers=ws_headers,
+        json={
+            "match_pattern": "freshmart",
+            "match_type": "contains",
+            "category_id": cat_id,
+            "priority": 1,
+        },
+    )
+    assert create_rule.status_code in (200, 201)
+    rule_id = create_rule.json()["rule_id"]
+
+    test_rule = await client.post(
+        "/api/v1/categories/test-rule",
+        headers=ws_headers,
+        json={"payee_merchant": "FreshMart Superstore"},
+    )
+    assert test_rule.status_code == 200
+    assert test_rule.json()["category"]
+
+    delete_rule = await client.delete(
+        f"/api/v1/categories/rules/{rule_id}",
+        headers=ws_headers,
+    )
+    assert delete_rule.status_code == 200
+
+    # Analytics & cash-flow forecast
+    where_went = await client.get("/api/v1/dashboard/where-money-went?days=30", headers=ws_headers)
+    assert where_went.status_code == 200
+
+    forecast = await client.get(
+        "/api/v1/insights/forecast?what_if_spend_reduction_pct=20",
+        headers=ws_headers,
+    )
+    assert forecast.status_code == 200
+    assert isinstance(forecast.json()["timeline"], list)
+
+    # Cross-workspace isolation
+    forbidden_budgets = await client.get(
+        "/api/v1/budgets/",
+        headers=_auth_header(owner_token, other_ws_id),
+    )
+    assert forbidden_budgets.status_code == 403
+
